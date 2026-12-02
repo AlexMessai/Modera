@@ -16,6 +16,7 @@ test("chat statistics aggregate messages, joins, moderation, top members and aut
   await cleanup();
   const now = new Date();
   const recent = new Date(now.getTime() - 15 * 60 * 1000);
+  const previous = new Date(now.getTime() - 30 * 60 * 60 * 1000);
 
   const chat = await prisma.chat.create({
     data: { telegramChatId: CHAT_ID, title: "Chat Statistics CI", type: "supergroup", lastActivityAt: recent }
@@ -53,6 +54,14 @@ test("chat statistics aggregate messages, joins, moderation, top members and aut
           telegramMessageId: 8900100n,
           telegramDate: recent,
           text: "Quiet member message",
+          messageType: "PHOTO"
+        },
+        {
+          chatId: chat.id,
+          senderUserId: user.id,
+          telegramMessageId: 8900101n,
+          telegramDate: previous,
+          text: "Previous period message",
           messageType: "TEXT"
         },
         // A message in a different chat must not leak into this chat's stats.
@@ -94,6 +103,23 @@ test("chat statistics aggregate messages, joins, moderation, top members and aut
     assert.ok(stats);
     assert.equal(stats.period, "24H");
     assert.ok(stats.trend.reduce((sum, item) => sum + item.messages, 0) >= 6);
+    assert.equal(stats.metrics.messages.current, 6);
+    assert.equal(stats.metrics.messages.previous, 1);
+    assert.equal(stats.metrics.activeMembers.current, 2);
+    assert.equal(stats.metrics.activeMembers.previous, 1);
+    assert.equal(stats.heatmap.reduce((sum, item) => sum + item.count, 0), 6);
+    assert.equal(stats.messageTypes.find((row) => row.type === "TEXT")?.count, 5);
+    assert.equal(stats.messageTypes.find((row) => row.type === "PHOTO")?.count, 1);
+    assert.equal(stats.comparisonAvailable, false);
+
+    for (const period of ["7D", "30D"] as const) {
+      const longer = await getChatStatistics(chat.id, period);
+      assert.ok(longer);
+      assert.equal(longer.metrics.messages.current, 7);
+      assert.equal(longer.metrics.activeMembers.current, 2);
+      assert.equal(longer.heatmap.reduce((sum, item) => sum + item.count, 0), 7);
+      assert.equal(longer.trend.reduce((sum, item) => sum + item.messages, 0), 7);
+    }
     assert.ok(stats.trend.reduce((sum, item) => sum + item.newMembers, 0) >= 2);
     assert.ok(stats.trend.reduce((sum, item) => sum + item.moderationActions, 0) >= 1);
 
