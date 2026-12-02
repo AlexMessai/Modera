@@ -48,7 +48,8 @@ export function buildTrendSlots(period: DashboardPeriod, from: Date, now: Date) 
       });
       cursor.setUTCHours(cursor.getUTCHours() + 1);
     }
-    return result.slice(-24);
+    // Keep the first partial hour: it is part of the selected rolling period.
+    return result;
   }
 
   cursor.setUTCHours(0, 0, 0, 0);
@@ -65,5 +66,6 @@ export function buildTrendSlots(period: DashboardPeriod, from: Date, now: Date) 
     });
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
-  return result.slice(period === "7D" ? -7 : -30);
+  // The first partial day contains messages included by the period filter.
+  return result;
 }

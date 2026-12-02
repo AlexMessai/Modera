@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { TelegramChatAvatar } from "@/components/telegram-avatar";
 import {
+  BarChart3,
   ChevronRight,
   LayoutDashboard,
   Link2,
@@ -30,6 +31,7 @@ const commandsReferenceLink = { href: "/commands", label: "Команды", icon
 
 const chatTabs = [
   { tab: "overview", label: "Обзор", icon: LayoutDashboard },
+  { tab: "analytics", label: "Статистика", icon: BarChart3 },
   { tab: "settings", label: "Настройки", icon: ServerCog },
   { tab: "members", label: "Участники", icon: UsersRound },
   { tab: "requests", label: "Заявки", icon: UserRoundPlus },

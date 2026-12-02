@@ -22,9 +22,10 @@ const AUTOMOD_RULE_LABELS: Record<(typeof AUTOMOD_RULE_ACTIONS)[number], string>
 type TrendRow = { bucket: string; count: number; activeMembers?: number };
 type ActivitySummaryRow = { messages: number; activeMembers: number; previousMessages: number; previousActiveMembers: number };
 type HeatmapRow = { weekday: number; hour: number; count: number };
+type AudienceRow = { firstTimeAuthors: number; returningFromPrevious: number };
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-async function loadMessageTrend(chatId: string, period: DashboardPeriod, from: Date) {
+async function loadMessageTrend(chatId: string, period: DashboardPeriod, from: Date, until: Date) {
   if (period === "24H") {
     return prisma.$queryRaw<TrendRow[]>`
       SELECT
@@ -33,7 +34,7 @@ async function loadMessageTrend(chatId: string, period: DashboardPeriod, from: D
         COUNT(DISTINCT m."senderUserId") FILTER (WHERE u."isBot" = false)::int AS "activeMembers"
       FROM "Message" m
       LEFT JOIN "TelegramUser" u ON u."id" = m."senderUserId"
-      WHERE m."chatId" = ${chatId}::uuid AND m."telegramDate" >= ${from}
+      WHERE m."chatId" = ${chatId}::uuid AND m."telegramDate" >= ${from} AND m."telegramDate" < ${until}
       GROUP BY 1
       ORDER BY 1
     `;
@@ -45,7 +46,7 @@ async function loadMessageTrend(chatId: string, period: DashboardPeriod, from: D
       COUNT(DISTINCT m."senderUserId") FILTER (WHERE u."isBot" = false)::int AS "activeMembers"
     FROM "Message" m
     LEFT JOIN "TelegramUser" u ON u."id" = m."senderUserId"
-    WHERE m."chatId" = ${chatId}::uuid AND m."telegramDate" >= ${from}
+    WHERE m."chatId" = ${chatId}::uuid AND m."telegramDate" >= ${from} AND m."telegramDate" < ${until}
     GROUP BY 1
     ORDER BY 1
   `;
@@ -77,14 +78,44 @@ async function loadActivityHeatmap(chatId: string, from: Date, now: Date) {
   `;
 }
 
-async function loadJoinTrend(chatId: string, period: DashboardPeriod, from: Date) {
+async function loadAudience(chatId: string, from: Date, previousFrom: Date, now: Date) {
+  const rows = await prisma.$queryRaw<AudienceRow[]>`
+    WITH current_authors AS (
+      SELECT DISTINCT m."senderUserId" AS id
+      FROM "Message" m
+      JOIN "TelegramUser" u ON u."id" = m."senderUserId"
+      WHERE m."chatId" = ${chatId}::uuid AND m."telegramDate" >= ${from}
+        AND m."telegramDate" <= ${now} AND u."isBot" = false
+    ), authors_with_history AS (
+      SELECT
+        NOT EXISTS (
+          SELECT 1 FROM "Message" old
+          WHERE old."chatId" = ${chatId}::uuid AND old."senderUserId" = a.id
+            AND old."telegramDate" < ${from}
+        ) AS first_time,
+        EXISTS (
+          SELECT 1 FROM "Message" old
+          WHERE old."chatId" = ${chatId}::uuid AND old."senderUserId" = a.id
+            AND old."telegramDate" >= ${previousFrom} AND old."telegramDate" < ${from}
+        ) AS returned
+      FROM current_authors a
+    )
+    SELECT
+      COUNT(*) FILTER (WHERE first_time)::int AS "firstTimeAuthors",
+      COUNT(*) FILTER (WHERE returned)::int AS "returningFromPrevious"
+    FROM authors_with_history
+  `;
+  return rows[0] ?? { firstTimeAuthors: 0, returningFromPrevious: 0 };
+}
+
+async function loadJoinTrend(chatId: string, period: DashboardPeriod, from: Date, until: Date) {
   if (period === "24H") {
     return prisma.$queryRaw<TrendRow[]>`
       SELECT
         to_char(date_trunc('hour', "joinedAt" AT TIME ZONE 'UTC'), 'YYYY-MM-DD"T"HH24:00:00"Z"') AS bucket,
         COUNT(*)::int AS count
       FROM "ChatMember"
-      WHERE "chatId" = ${chatId}::uuid AND "joinedAt" >= ${from}
+      WHERE "chatId" = ${chatId}::uuid AND "joinedAt" >= ${from} AND "joinedAt" < ${until}
       GROUP BY 1
       ORDER BY 1
     `;
@@ -94,20 +125,20 @@ async function loadJoinTrend(chatId: string, period: DashboardPeriod, from: Date
       (date_trunc('day', "joinedAt" AT TIME ZONE 'UTC'))::date::text AS bucket,
       COUNT(*)::int AS count
     FROM "ChatMember"
-    WHERE "chatId" = ${chatId}::uuid AND "joinedAt" >= ${from}
+    WHERE "chatId" = ${chatId}::uuid AND "joinedAt" >= ${from} AND "joinedAt" < ${until}
     GROUP BY 1
     ORDER BY 1
   `;
 }
 
-async function loadModerationTrend(chatId: string, period: DashboardPeriod, from: Date) {
+async function loadModerationTrend(chatId: string, period: DashboardPeriod, from: Date, until: Date) {
   if (period === "24H") {
     return prisma.$queryRaw<TrendRow[]>`
       SELECT
         to_char(date_trunc('hour', "createdAt" AT TIME ZONE 'UTC'), 'YYYY-MM-DD"T"HH24:00:00"Z"') AS bucket,
         COUNT(*)::int AS count
       FROM "ModerationAction"
-      WHERE "chatId" = ${chatId}::uuid AND "createdAt" >= ${from}
+      WHERE "chatId" = ${chatId}::uuid AND "createdAt" >= ${from} AND "createdAt" < ${until}
       GROUP BY 1
       ORDER BY 1
     `;
@@ -117,7 +148,7 @@ async function loadModerationTrend(chatId: string, period: DashboardPeriod, from
       (date_trunc('day', "createdAt" AT TIME ZONE 'UTC'))::date::text AS bucket,
       COUNT(*)::int AS count
     FROM "ModerationAction"
-    WHERE "chatId" = ${chatId}::uuid AND "createdAt" >= ${from}
+    WHERE "chatId" = ${chatId}::uuid AND "createdAt" >= ${from} AND "createdAt" < ${until}
     GROUP BY 1
     ORDER BY 1
   `;
@@ -131,11 +162,12 @@ export async function getChatStatistics(chatId: string, period: DashboardPeriod)
   const now = new Date();
   const from = new Date(now.getTime() - periodMilliseconds(period));
   const previousFrom = new Date(from.getTime() - periodMilliseconds(period));
+  const until = new Date(now.getTime() + 1);
 
-  const [messageTrend, joinTrend, moderationTrend, topMembersRows, ruleBreakdownRows, activitySummary, previousJoins, previousModeration, heatmapRows, messageTypeRows] = await Promise.all([
-    loadMessageTrend(chatId, period, from),
-    loadJoinTrend(chatId, period, from),
-    loadModerationTrend(chatId, period, from),
+  const [messageTrend, joinTrend, moderationTrend, topMembersRows, ruleBreakdownRows, activitySummary, previousJoins, previousModeration, heatmapRows, messageTypeRows, audienceRows, moderationTypeRows, joinRequestCount, reportCount, lastRecordedMessage, firstRecordedMessage, previousMessageTrend, previousJoinTrend, previousModerationTrend] = await Promise.all([
+    loadMessageTrend(chatId, period, from, until),
+    loadJoinTrend(chatId, period, from, until),
+    loadModerationTrend(chatId, period, from, until),
     prisma.$queryRaw<Array<{ membershipId: string; displayName: string; username: string | null; messages: number }>>`
       SELECT cm."id" AS "membershipId", u."displayName", u."username", COUNT(m."id")::int AS messages
       FROM "Message" m
@@ -155,21 +187,31 @@ export async function getChatStatistics(chatId: string, period: DashboardPeriod)
     prisma.chatMember.count({ where: { chatId, joinedAt: { gte: previousFrom, lt: from } } }),
     prisma.moderationAction.count({ where: { chatId, createdAt: { gte: previousFrom, lt: from } } }),
     loadActivityHeatmap(chatId, from, now),
-    prisma.message.groupBy({ by: ["messageType"], where: { chatId, telegramDate: { gte: from, lte: now } }, _count: { _all: true }, orderBy: { _count: { messageType: "desc" } } })
+    prisma.message.groupBy({ by: ["messageType"], where: { chatId, telegramDate: { gte: from, lte: now } }, _count: { _all: true }, orderBy: { _count: { messageType: "desc" } } }),
+    loadAudience(chatId, from, previousFrom, now),
+    prisma.moderationAction.groupBy({ by: ["type", "status"], where: { chatId, createdAt: { gte: from, lte: now } }, _count: { _all: true } }),
+    prisma.joinRequest.count({ where: { chatId, requestedAt: { gte: from, lte: now } } }),
+    prisma.report.count({ where: { chatId, createdAt: { gte: from, lte: now } } }),
+    prisma.message.findFirst({ where: { chatId }, orderBy: { telegramDate: "desc" }, select: { telegramDate: true } }),
+    prisma.message.findFirst({ where: { chatId }, orderBy: { telegramDate: "asc" }, select: { telegramDate: true } }),
+    loadMessageTrend(chatId, period, previousFrom, from),
+    loadJoinTrend(chatId, period, previousFrom, from),
+    loadModerationTrend(chatId, period, previousFrom, from)
   ]);
 
-  const messageMap = new Map(messageTrend.map((row) => [row.bucket, Number(row.count)]));
-  const activeMemberMap = new Map(messageTrend.map((row) => [row.bucket, Number(row.activeMembers ?? 0)]));
-  const joinMap = new Map(joinTrend.map((row) => [row.bucket, Number(row.count)]));
-  const moderationMap = new Map(moderationTrend.map((row) => [row.bucket, Number(row.count)]));
-  const trend = buildTrendSlots(period, from, now).map((slot) => ({
+  const slotData = (slot: { at: string; label: string; key: string }, messages: Map<string, TrendRow>, joins: Map<string, TrendRow>, moderation: Map<string, TrendRow>) => ({
     at: slot.at,
     label: slot.label,
-    messages: messageMap.get(slot.key) ?? 0,
-    activeMembers: activeMemberMap.get(slot.key) ?? 0,
-    newMembers: joinMap.get(slot.key) ?? 0,
-    moderationActions: moderationMap.get(slot.key) ?? 0
-  }));
+    messages: Number(messages.get(slot.key)?.count ?? 0),
+    activeMembers: Number(messages.get(slot.key)?.activeMembers ?? 0),
+    newMembers: Number(joins.get(slot.key)?.count ?? 0),
+    moderationActions: Number(moderation.get(slot.key)?.count ?? 0)
+  });
+  const mapRows = (rows: TrendRow[]) => new Map(rows.map((row) => [row.bucket, row]));
+  const currentMaps = [mapRows(messageTrend), mapRows(joinTrend), mapRows(moderationTrend)] as const;
+  const previousMaps = [mapRows(previousMessageTrend), mapRows(previousJoinTrend), mapRows(previousModerationTrend)] as const;
+  const trend = buildTrendSlots(period, from, now).map((slot) => slotData(slot, ...currentMaps));
+  const previousTrend = buildTrendSlots(period, previousFrom, new Date(from.getTime() - 1)).map((slot) => slotData(slot, ...previousMaps));
 
   const ruleBreakdownCounts = new Map(ruleBreakdownRows.map((row) => [row.action, row._count._all]));
   const ruleBreakdown = AUTOMOD_RULE_ACTIONS.map((action) => ({
@@ -181,7 +223,9 @@ export async function getChatStatistics(chatId: string, period: DashboardPeriod)
     period,
     generatedAt: now.toISOString(),
     coverageSince: chat.firstSeenAt.toISOString(),
-    comparisonAvailable: chat.firstSeenAt <= previousFrom,
+    firstRecordedMessageAt: firstRecordedMessage?.telegramDate.toISOString() ?? null,
+    lastRecordedMessageAt: lastRecordedMessage?.telegramDate.toISOString() ?? null,
+    comparisonAvailable: chat.firstSeenAt <= previousFrom && Boolean(firstRecordedMessage && firstRecordedMessage.telegramDate <= previousFrom),
     metrics: {
       messages: { current: Number(activitySummary.messages), previous: Number(activitySummary.previousMessages) },
       activeMembers: { current: Number(activitySummary.activeMembers), previous: Number(activitySummary.previousActiveMembers) },
@@ -189,6 +233,13 @@ export async function getChatStatistics(chatId: string, period: DashboardPeriod)
       moderationActions: { current: trend.reduce((sum, row) => sum + row.moderationActions, 0), previous: previousModeration }
     },
     trend,
+    previousTrend,
+    audience: {
+      firstTimeAuthors: Number(audienceRows.firstTimeAuthors),
+      returningFromPrevious: Number(audienceRows.returningFromPrevious)
+    },
+    moderationTypes: moderationTypeRows.map((row) => ({ type: row.type, status: row.status, count: row._count._all })),
+    signals: { joinRequests: joinRequestCount, reports: reportCount },
     heatmap: heatmapRows.map((row) => ({ weekday: Number(row.weekday), hour: Number(row.hour), count: Number(row.count) })),
     messageTypes: messageTypeRows.map((row) => ({ type: row.messageType, count: row._count._all })),
     topMembers: topMembersRows.map((row) => ({

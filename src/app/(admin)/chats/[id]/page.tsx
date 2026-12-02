@@ -144,7 +144,7 @@ export default async function ChatDetailPage({
     getActiveSilence(id),
     listAutoResponseRules(id),
     listCustomCommands(id),
-    getChatStatistics(id, "7D"),
+    tab === "analytics" ? getChatStatistics(id, "7D") : Promise.resolve(null),
     listChatTeam(id),
     canManageChatTeam(admin, id),
     listChatInviteLinks(id)
@@ -282,14 +282,18 @@ export default async function ChatDetailPage({
         </section>
       ) : null}
 
+      {tab === "analytics" ? (
+        <section className="profile-section">
+          <div className="panel-header"><div><h2>Статистика группы</h2><p>Активность, участники, контент и модерация только для этого чата.</p></div></div>
+          {statistics ? <ChatStatistics chatId={id} initial={statistics} /> : <div className="state-box">Статистика пока недоступна.</div>}
+        </section>
+      ) : null}
+
       {tab === "overview" || !tab ? (
         <>
-          {statistics ? (
-            <section className="profile-section">
-              <div className="panel-header"><div><h2>Статистика</h2><p>Активность, топ участников и срабатывания automod в этом чате.</p></div></div>
-              <ChatStatistics chatId={id} initial={statistics} />
-            </section>
-          ) : null}
+          <section className="panel profile-section">
+            <div className="panel-header"><div><h2>Статистика группы</h2><p>Интерактивные графики активности, участников, сообщений и модерации.</p></div><Link className="button button--secondary" href={`/chats/${id}?tab=analytics`}>Открыть статистику</Link></div>
+          </section>
 
           <section className="panel profile-section">
             <div className="panel-header"><div><h2>Режим тишины</h2><p>Включается и снимается командами /silence и /unsilence прямо в чате.</p></div></div>
