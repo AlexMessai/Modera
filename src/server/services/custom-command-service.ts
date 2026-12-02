@@ -12,7 +12,7 @@ const TRIGGER_PATTERN = /^[a-z0-9_]{2,32}$/;
 const RESERVED_TRIGGERS = new Set([
   "warn", "unwarn", "mute", "unmute", "ban", "unban", "kick",
   "warns", "info", "silence", "unsilence", "report",
-  "settings", "appeal", "start", "help", "status", "link"
+  "settings", "appeal", "start", "help", "cmd", "status", "link", "msg"
 ]);
 
 export type CustomCommandValue = {

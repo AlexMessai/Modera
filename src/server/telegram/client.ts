@@ -11,6 +11,7 @@ import type {
   TelegramUser
 } from "@/server/telegram/types";
 import { resolveTelegramImageContentType } from "@/server/telegram/avatar-utils";
+import type { BotCommand } from "@/server/telegram/command-catalog";
 
 const API_BASE = "https://api.telegram.org";
 const BOT_PROFILE_CACHE_MS = 10 * 60 * 1000;
@@ -460,6 +461,13 @@ export class TelegramClient {
     return this.call<boolean>("setMyDefaultAdministratorRights", {
       rights,
       for_channels: false
+    });
+  }
+
+  setMyCommands(commands: BotCommand[], scope: "default" | "all_group_chats" | "all_chat_administrators") {
+    return this.call<boolean>("setMyCommands", {
+      commands: commands.map(({ command, description }) => ({ command, description })),
+      scope: { type: scope }
     });
   }
 }

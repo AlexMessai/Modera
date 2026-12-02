@@ -8,7 +8,7 @@ import { listChatsForAdmin } from "@/server/services/chat-admin-access-service";
 
 export const metadata: Metadata = {
   title: "Команды Modera",
-  description: "Команды ручной модерации Modera: /warn, /mute, /ban и другие."
+  description: "Команды Telegram-бота Modera для участников и администраторов."
 };
 
 function CommandsContent() {
@@ -17,13 +17,12 @@ function CommandsContent() {
       <header className="cmd-page-header">
         <div className="brand"><span className="brand-mark">M</span><span>Modera</span></div>
         <h1>Команды Modera</h1>
-        <p>Modera управляется командами прямо в чате. Отправьте команду, отвечая (Reply) на сообщение участника — либо укажите @username или Telegram ID сразу после команды.</p>
+        <p>Здесь собраны встроенные команды для группы и личного диалога с ботом. Команда /cmd показывает их прямо в Telegram и добавляет включённые пользовательские команды текущего чата.</p>
 
         <div className="cmd-note-grid">
-          <div className="cmd-note"><strong>Цель команды</strong><div>Reply на сообщение участника, либо <code>@username</code> / Telegram ID сразу после названия команды. Причина и срок (где применимо) идут дальше в том же сообщении.</div></div>
-          <div className="cmd-note"><strong>Права</strong><div>Каждая команда требует своего права — их выдают в разделе «Роли» для конкретного чата.</div></div>
-          <div className="cmd-note"><strong>Сообщение с командой</strong><div>Удаляется ботом сразу после обработки — независимо от результата.</div></div>
-          <div className="cmd-note"><strong>Публичные и приватные уведомления</strong><div>Показывать ли результат в общем чате и присылать ли наказанному участнику личное уведомление — настраивается в «Система → Уведомления», а не по отдельным командам.</div></div>
+          <div className="cmd-note"><strong>Цель модерации</strong><div>Ответьте (Reply) на сообщение участника или укажите <code>@username</code> / Telegram ID. Для mute и ban срок задаётся как <code>10m</code>, <code>2h</code> или <code>3d</code>.</div></div>
+          <div className="cmd-note"><strong>Права</strong><div>Действия модерации и настройки требуют прав администратора чата в Telegram. Для /settings также нужна привязка аккаунта к панели через /link.</div></div>
+          <div className="cmd-note"><strong>Пользовательские команды</strong><div>Создаются в настройках конкретного чата. Включённые команды видны по /cmd в этом чате; часть из них доступна только администраторам.</div></div>
         </div>
       </header>
 

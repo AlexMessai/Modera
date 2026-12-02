@@ -8,7 +8,7 @@ import { AppealError, resolveAppeal, submitLatestAppeal } from "@/server/service
 import { processAutomodMessage } from "@/server/services/automod-service";
 import { evaluateRaidOnJoin } from "@/server/services/anti-raid-service";
 import { findMatchingAutoResponse } from "@/server/services/auto-response-service";
-import { findCustomCommand } from "@/server/services/custom-command-service";
+import { findCustomCommand, listCustomCommands } from "@/server/services/custom-command-service";
 import { sendWelcomeMessage } from "@/server/services/welcome-service";
 import { maybeIssueCaptchaChallenge, parseCaptchaCallbackData, verifyCaptchaChallenge } from "@/server/services/captcha-service";
 import { isLiveTelegramChatAdmin } from "@/server/services/telegram-admin-service";
@@ -53,6 +53,7 @@ import { completePendingLogChannelLink } from "@/server/services/log-channel-ser
 import { getSelfServiceStatusMessage, listActiveMutes, selfUnmute } from "@/server/services/self-unmute-service";
 import { isTrustedTelegramMember, TRUSTED_INTERNAL_ROLE } from "@/server/services/trusted-member-service";
 import { parseDurationToken, parseModerationCommandArguments } from "@/server/telegram/command-parser";
+import { renderCommandCatalog } from "@/server/telegram/command-catalog";
 import { SILENCE_DEFAULT_MINUTES, SilenceError, startSilence, stopSilence } from "@/server/services/silence-service";
 import { buildAdminRightsDeepLinkParam, getTelegramBotProfile, getTelegramClient, GROUP_ADMIN_RIGHTS, TelegramApiError } from "@/server/telegram/client";
 import { formatMinutes, parseTelegramHtml } from "@/server/telegram/formatted-text";
@@ -1056,18 +1057,37 @@ const APPEAL_COMMAND_PATTERN = /^\/appeal(?:@\w+)?(?:\s+([\s\S]*))?$/i;
 const START_COMMAND_PATTERN = /^\/start(?:@\w+)?(?:\s+(\S+))?\s*$/i;
 const LOGIN_START_PAYLOAD_PATTERN = /^login_(.+)$/;
 const HELP_COMMAND_PATTERN = /^\/help(?:@\w+)?\s*$/i;
+const CMD_COMMAND_PATTERN = /^\/cmd(?:@\w+)?\s*$/i;
 const STATUS_COMMAND_PATTERN = /^\/status(?:@\w+)?\s*$/i;
 const UNMUTE_COMMAND_PATTERN = /^\/unmute(?:@\w+)?(?:\s+(\d+))?\s*$/i;
 const LINK_COMMAND_PATTERN = /^\/link(?:@\w+)?\s+(\d{6})\s*$/i;
 
-const HELP_TEXT = [
-  "Доступные команды:",
-  "/status — ваш текущий статус и история наказаний",
-  "/unmute — самостоятельно снять mute (до 3 раз в каждом чате)",
-  "/appeal — подать апелляцию на бан или предупреждение",
-  "/link <код> — привязать этот Telegram-аккаунт к своему аккаунту в веб-панели (нужно для /settings в группе и для апелляций/жалоб в личных сообщениях); код выдаётся в панели",
-  "/help — этот список команд"
-].join("\n");
+const HELP_TEXT = renderCommandCatalog({ context: "private" });
+
+async function processGroupCmdCommand(input: {
+  chatId: string;
+  telegramChatId: number;
+  message: TelegramMessage;
+  client: ReturnType<typeof getTelegramClient>;
+}): Promise<boolean> {
+  const from = input.message.from;
+  if (!from || from.is_bot || !CMD_COMMAND_PATTERN.test(input.message.text?.trim() ?? "")) return false;
+
+  const [customCommands, isAdmin] = await Promise.all([
+    listCustomCommands(input.chatId),
+    isLiveTelegramChatAdmin(input.telegramChatId, from.id).catch(() => false)
+  ]);
+  const text = renderCommandCatalog({
+    context: "group",
+    isAdmin,
+    customCommands: customCommands.filter((item) => item.enabled)
+  });
+
+  await input.client.deleteMessage(input.telegramChatId, input.message.message_id).catch(() => undefined);
+  await input.client.sendMessage({ chatId: input.telegramChatId, text, receiverUserId: from.id })
+    .catch(() => input.client.sendMessage({ chatId: from.id, text }).catch(() => undefined));
+  return true;
+}
 
 const START_TEXT = [
   "Привет! Я бот-модератор для Telegram-групп.",
@@ -1164,7 +1184,7 @@ async function processPrivateMessage(message: TelegramMessage, botTelegramId: nu
     return { accepted: true, ignored: false };
   }
 
-  if (HELP_COMMAND_PATTERN.test(text)) {
+  if (HELP_COMMAND_PATTERN.test(text) || CMD_COMMAND_PATTERN.test(text)) {
     await client.sendMessage({ chatId: message.from.id, text: HELP_TEXT, replyMarkup: addToGroupButton(botUsername) }).catch(() => undefined);
     return { accepted: true, ignored: false };
   }
@@ -1557,7 +1577,12 @@ export async function processTelegramUpdate(update: TelegramUpdate) {
         skipTelegramUserId: botProfile.id
       });
       const commandHandled = groupMessageText.startsWith("/")
-        ? (await processGroupModerationCommand({
+        ? (await processGroupCmdCommand({
+            chatId: syncedChat.id,
+            telegramChatId: chat.id,
+            message: update.message,
+            client
+          })) || (await processGroupModerationCommand({
             chatId: syncedChat.id,
             telegramChatId: chat.id,
             message: update.message,

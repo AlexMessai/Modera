@@ -26,6 +26,7 @@ Production-oriented Telegram management and moderation platform with a Russian-l
 - captcha for new supergroup members ("I'm not a bot" button) with a configurable timeout and kick/ban on failure, global default + per-chat override;
 - appeals for warn/mute/ban submitted via bot DM (`/appeal` as a reply) and reviewed from the admin panel, with real unmute/unban on approval;
 - self-service `/unmute` in the bot DM (up to 3 times per chat, mute only) plus `/status`/`/start`/`/help` for a one-message status summary.
+- `/cmd` in private chats and groups lists every built-in command; in groups it also lists enabled custom commands visible to the requesting member. Telegram's command menu is registered for private chats, group members, and group administrators during production deployment.
 
 No fake users, chats, statistics or moderation actions are used.
 
@@ -73,6 +74,7 @@ Open `http://localhost:3000`.
 4. Set `TELEGRAM_WEBHOOK_URL=https://your-domain.example/api/telegram/webhook`, or let the Vercel production deployment resolve its production URL automatically.
 5. Deploy the application over HTTPS.
 6. Run `npm run telegram:set-webhook` when configuring outside the automated Vercel production build.
+7. Run `npm run telegram:set-commands` to publish the command menu outside the automated Vercel production build.
 
 The webhook subscribes to:
 
